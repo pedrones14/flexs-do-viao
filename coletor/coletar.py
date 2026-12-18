@@ -4,9 +4,9 @@ import requests
 from collections import Counter
 from datetime import datetime, timezone
 
-RIOT = os.environ["RIOT_API_KEY"]
-SB_URL = os.environ["SUPABASE_URL"].rstrip("/")
-SB_KEY = os.environ["SB_SECRET_KEY"]
+RIOT = os.environ["RIOT_API_KEY"].strip()
+SB_URL = os.environ["SUPABASE_URL"].strip().rstrip("/")
+SB_KEY = os.environ["SB_SECRET_KEY"].strip()
 
 REGIAO = "https://americas.api.riotgames.com"
 FLEX = 440
