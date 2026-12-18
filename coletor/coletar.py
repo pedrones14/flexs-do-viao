@@ -1,6 +1,7 @@
 import os
 import time
 import requests
+from collections import Counter
 from datetime import datetime, timezone
 
 RIOT = os.environ["RIOT_API_KEY"]
@@ -9,7 +10,8 @@ SB_KEY = os.environ["SB_SECRET_KEY"]
 
 REGIAO = "https://americas.api.riotgames.com"
 FLEX = 440
-QTD_PARTIDAS = 20  # quantas partidas recentes olhar por jogador
+QTD_PARTIDAS = 20   # quantas partidas recentes olhar por jogador
+MIN_NO_TIME = 5     # quantos cadastrados precisam estar no MESMO time (5 = time fechado)
 
 HEAD_SB = {"apikey": SB_KEY, "Content-Type": "application/json"}
 
@@ -49,13 +51,15 @@ def sb_insert(tabela, linhas, conflito):
 
 def main():
     jogadores = sb_get("players", {"select": "puuid,riot_name"})
-    if not jogadores:
-        print("Nenhum jogador cadastrado ainda.")
+    if len(jogadores) < MIN_NO_TIME:
+        print(f"Só {len(jogadores)} jogador(es) cadastrado(s). "
+              f"Para o filtro de time fechado são necessários pelo menos {MIN_NO_TIME}.")
         return
     puuids = {j["puuid"] for j in jogadores}
 
-    # 1) Descobre as partidas recentes de flex de cada jogador
-    candidatas = set()
+    # 1) Lista as partidas recentes de flex de cada jogador e conta quantos cadastrados
+    #    aparecem em cada uma. Só interessa quem aparece em MIN_NO_TIME ou mais históricos.
+    contagem = Counter()
     for j in jogadores:
         r = riot_get(
             f"{REGIAO}/lol/match/v5/matches/by-puuid/{j['puuid']}/ids",
@@ -64,15 +68,15 @@ def main():
         if r.status_code != 200:
             print(f"Erro ao listar partidas de {j['riot_name']}: {r.status_code}")
             continue
-        candidatas.update(r.json())
+        contagem.update(set(r.json()))
 
-    if not candidatas:
-        print("Sem partidas de flex.")
+    lista = [m for m, c in contagem.items() if c >= MIN_NO_TIME]
+    if not lista:
+        print("Nenhuma partida de flex com time fechado encontrada.")
         return
 
     # 2) Separa só as que ainda não estão no banco
     ja_salvas = set()
-    lista = list(candidatas)
     for i in range(0, len(lista), 50):
         bloco = lista[i:i + 50]
         filtro = "in.(" + ",".join(bloco) + ")"
@@ -80,9 +84,10 @@ def main():
             ja_salvas.add(linha["match_id"])
 
     novas = [m for m in lista if m not in ja_salvas]
-    print(f"{len(novas)} partidas novas para salvar.")
+    print(f"{len(novas)} partidas candidatas para conferir.")
 
-    # 3) Baixa e salva cada partida nova
+    # 3) Baixa cada uma e só salva se um time tiver MIN_NO_TIME cadastrados
+    salvas = 0
     for match_id in novas:
         r = riot_get(f"{REGIAO}/lol/match/v5/matches/{match_id}")
         if r.status_code != 200:
@@ -94,25 +99,25 @@ def main():
         if info.get("gameDuration", 0) < 300:
             continue
 
+        # procura o time (100 ou 200) com cadastrados suficientes
+        membros = []
+        for time_id in (100, 200):
+            doTime = [
+                p for p in info["participants"]
+                if p["teamId"] == time_id and p["puuid"] in puuids
+            ]
+            if len(doTime) >= MIN_NO_TIME:
+                membros = doTime
+                break
+        if not membros:
+            continue  # não é time fechado
+
         jogou_em = datetime.fromtimestamp(
             info["gameCreation"] / 1000, tz=timezone.utc
         ).isoformat()
 
-        sb_insert(
-            "matches",
-            [{
-                "match_id": match_id,
-                "played_at": jogou_em,
-                "duration_sec": info["gameDuration"],
-                "queue_id": info["queueId"],
-            }],
-            "match_id",
-        )
-
         stats = []
-        for p in info["participants"]:
-            if p["puuid"] not in puuids:
-                continue  # só guarda quem é do grupo
+        for p in membros:
             stats.append({
                 "match_id": match_id,
                 "puuid": p["puuid"],
@@ -129,9 +134,21 @@ def main():
                 "kp": (p.get("challenges") or {}).get("killParticipation"),
                 "win": p["win"],
             })
-        sb_insert("match_stats", stats, "match_id,puuid")
 
-    print("Coleta finalizada.")
+        sb_insert(
+            "matches",
+            [{
+                "match_id": match_id,
+                "played_at": jogou_em,
+                "duration_sec": info["gameDuration"],
+                "queue_id": info["queueId"],
+            }],
+            "match_id",
+        )
+        sb_insert("match_stats", stats, "match_id,puuid")
+        salvas += 1
+
+    print(f"Coleta finalizada. {salvas} partida(s) de time fechado salva(s).")
 
 
 if __name__ == "__main__":
