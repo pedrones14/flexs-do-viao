@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin · Flexs do Vião</title>
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><img src="logo.png" alt=""><h1>ADMIN<small>FLEXS DO VIÃO</small></h1></div>
+  <nav><a class="btn" href="index.html">← Voltar ao site</a></nav>
+</header>
+<main>
+  <div id="msg" class="aviso" style="display:none"></div>
+
+  <section id="login" class="card" style="display:none">
+    <h2>Entrar</h2>
+    <form class="linha" id="formLogin">
+      <input type="email" id="email" placeholder="E-mail" required>
+      <input type="password" id="senha" placeholder="Senha" required>
+      <button class="btn primary" type="submit">Entrar</button>
+    </form>
+  </section>
+
+  <section id="painel" style="display:none">
+    <div class="card">
+      <h2>Adicionar jogador</h2>
+      <form class="linha" id="formAdd">
+        <input id="nome" placeholder="Nome (ex.: Fulano)" required>
+        <input id="tag" placeholder="Tag (ex.: BR1)" required style="width:130px">
+        <button class="btn primary" type="submit">Adicionar</button>
+      </form>
+      <p class="mut">Digite o Riot ID separado: o que vem antes do # no nome e o que vem depois na tag.</p>
+    </div>
+
+    <div class="card scroll">
+      <h2>Jogadores cadastrados</h2>
+      <table id="tabela"></table>
+    </div>
+
+    <div class="card">
+      <h2>Coleta de partidas</h2>
+      <p>O robô roda sozinho a cada ~30 minutos. Para rodar agora: abra o link, escolha "Coletar partidas" e clique em "Run workflow".</p>
+      <a class="btn" target="_blank" rel="noopener" href="https://github.com/pedrones14/flexs-do-viao/actions">Abrir Actions do GitHub</a>
+      <button class="btn" id="sair" style="float:right">Sair</button>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+function aviso(t, erro) { const m = $("msg"); m.style.display = "block"; m.className = "aviso" + (erro ? " erro" : ""); m.textContent = t; }
+
+async function chamar(corpo) {
+  const { data, error } = await sb.functions.invoke("admin-players", { body: corpo });
+  if (error) {
+    let txt = error.message;
+    try { const j = await error.context.json(); if (j.error) txt = j.error; } catch (e) {}
+    throw new Error(txt);
+  }
+  return data;
+}
+
+async function listar() {
+  const { data, error } = await sb.from("players").select("puuid,riot_name,riot_tag").order("riot_name");
+  if (error) return aviso("Erro ao listar: " + error.message, true);
+  $("tabela").innerHTML = `<tr><th>Jogador</th><th></th></tr>` +
+    (data.length ? data.map((p) => `<tr><td>${esc(p.riot_name)}#${esc(p.riot_tag)}</td>
+      <td class="num"><button class="btn" data-puuid="${esc(p.puuid)}">Remover</button></td></tr>`).join("")
+      : `<tr><td class="mut">Nenhum jogador ainda.</td></tr>`);
+  document.querySelectorAll("button[data-puuid]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("Remover este jogador e todas as partidas dele?")) return;
+    try { await chamar({ action: "remove", puuid: b.dataset.puuid }); aviso("Jogador removido."); listar(); }
+    catch (e) { aviso(e.message, true); }
+  }));
+}
+
+async function atualizar() {
+  const { data: { session } } = await sb.auth.getSession();
+  $("login").style.display = session ? "none" : "block";
+  $("painel").style.display = session ? "block" : "none";
+  if (session) listar();
+}
+
+$("formLogin").onsubmit = async (e) => {
+  e.preventDefault();
+  const { error } = await sb.auth.signInWithPassword({ email: $("email").value, password: $("senha").value });
+  if (error) return aviso("Login falhou: " + error.message, true);
+  $("msg").style.display = "none";
+  atualizar();
+};
+
+$("formAdd").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await chamar({ nome: $("nome").value, tag: $("tag").value });
+    aviso("Adicionado: " + r.jogador);
+    $("nome").value = ""; $("tag").value = "";
+    listar();
+  } catch (err) { aviso(err.message, true); }
+};
+
+$("sair").onclick = async () => { await sb.auth.signOut(); atualizar(); };
+atualizar();
+</script>
+</body>
+</html>

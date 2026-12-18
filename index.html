@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flexs do Vião</title>
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img src="logo.png" alt="Flexs do Vião">
+    <h1>FLEXS<small>DO VIÃO</small></h1>
+  </div>
+  <nav>
+    <button data-tab="geral" class="active">Ranking Geral</button>
+    <button data-tab="mensal">Ranking do Mês</button>
+    <button data-tab="jogador">Jogadores</button>
+    <button data-tab="regras">Como funciona</button>
+  </nav>
+</header>
+
+<main>
+  <div id="status" class="aviso">Carregando dados...</div>
+  <section id="geral" class="tab active"></section>
+  <section id="mensal" class="tab"></section>
+  <section id="jogador" class="tab"></section>
+  <section id="regras" class="tab">
+    <h2>Como funciona a nota</h2>
+    <div class="card">
+      <p>Cada partida recebe uma <b>nota de 0 a 100</b>. A nota do jogador é a média das suas partidas de flex.</p>
+      <ul>
+        <li><b>30 pts</b>: KDA (máximo ao chegar em 6.0)</li>
+        <li><b>20 pts</b>: participação em abates</li>
+        <li><b>20 pts</b>: dano por minuto (comparado com a média da função)</li>
+        <li><b>10 pts</b>: visão por minuto (comparada com a função)</li>
+        <li><b>10 pts</b>: CS por minuto (comparado com a função)</li>
+        <li><b>10 pts</b>: vitória</li>
+      </ul>
+      <p class="mut">Os valores de referência mudam por função (um suporte não é cobrado em CS como um atirador). Só entram no ranking jogadores com o mínimo de partidas definido. Partidas com menos de 5 minutos (remake) são ignoradas.</p>
+    </div>
+  </section>
+</main>
+
+<footer>Flexs do Vião · dados da Riot Games API · <a href="admin.html">admin</a><br>
+Projeto não afiliado à Riot Games.</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+let D;
+const $ = (id) => document.getElementById(id);
+const nome = (puuid) => esc(D.nomes[puuid] || "?");
+const icone = (c) => `<span class="champ"><img src="https://ddragon.leagueoflegends.com/cdn/${D.ddv}/img/champion/${encodeURIComponent(c)}.png" alt="" onerror="this.style.visibility='hidden'">${esc(c)}</span>`;
+
+document.querySelectorAll("nav button").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll("nav button").forEach((x) => x.classList.remove("active"));
+    document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    $(b.dataset.tab).classList.add("active");
+  };
+});
+
+function tabelaRanking(r) {
+  const linhas = r.ok.map((x, i) => `
+    <tr><td class="pos">${i === 0 ? "👑" : i + 1}</td><td>${nome(x.puuid)}</td>
+    <td class="num">${x.n}</td><td class="num ${x.wr >= 50 ? "win" : "loss"}">${fmt(x.wr, 0)}%</td>
+    <td class="num">${fmt(x.kda, 2)}</td>
+    <td class="num"><b>${fmt(x.score)}</b></td>
+    <td><div class="barra"><i style="width:${Math.min(x.score, 100)}%"></i></div></td></tr>`).join("");
+  const poucos = r.poucos.map((x) => `
+    <tr class="mut"><td class="pos">–</td><td>${nome(x.puuid)} <span class="pill">poucos jogos</span></td>
+    <td class="num">${x.n}</td><td class="num">${fmt(x.wr, 0)}%</td><td class="num">${fmt(x.kda, 2)}</td>
+    <td class="num">${fmt(x.score)}</td><td></td></tr>`).join("");
+  return `<div class="card scroll"><table>
+    <tr><th>#</th><th>Jogador</th><th class="num">Jogos</th><th class="num">Vitórias</th><th class="num">KDA</th><th class="num">Nota</th><th></th></tr>
+    ${linhas}${poucos}</table></div>`;
+}
+
+function renderGeral() {
+  const r = rankear(D.jogos, CONFIG.MIN_JOGOS);
+  $("geral").innerHTML = `<h2>Ranking Geral</h2>
+    <p class="mut">Mínimo de ${CONFIG.MIN_JOGOS} partidas para entrar. Total de partidas registradas: ${new Set(D.jogos.map((g) => g.match_id)).size}.</p>
+    ${tabelaRanking(r)}`;
+}
+
+function premio(titulo, quem, detalhe, ruim) {
+  return `<div class="premio ${ruim ? "ruim" : ""}"><div class="t">${titulo}</div><div class="n">${quem}</div><div class="d">${detalhe}</div></div>`;
+}
+
+function renderMensal() {
+  const meses = [...new Set(D.jogos.map((g) => g.mes))].sort().reverse();
+  if (!meses.length) { $("mensal").innerHTML = "<h2>Ranking do Mês</h2><p class='mut'>Sem partidas ainda.</p>"; return; }
+  const atual = $("selMes") ? $("selMes").value : meses[0];
+  const nomeMes = (m) => { const [a, n] = m.split("-"); return new Date(a, n - 1, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" }); };
+
+  const doMes = D.jogos.filter((g) => g.mes === atual);
+  const r = rankear(doMes, CONFIG.MIN_JOGOS);
+  let html = `<h2>Ranking do Mês</h2>
+    <select id="selMes">${meses.map((m) => `<option value="${m}" ${m === atual ? "selected" : ""}>${nomeMes(m)}</option>`).join("")}</select>`;
+
+  if (r.ok.length) {
+    const melhor = r.ok[0], pior = r.ok[r.ok.length - 1];
+    const maior = (f) => r.ok.reduce((a, b) => (f(b) > f(a) ? b : a));
+    const menor = (f) => r.ok.reduce((a, b) => (f(b) < f(a) ? b : a));
+    const farm = maior((x) => x.cspm), cego = menor((x) => x.vpm), inter = maior((x) => x.mortes), viciado = maior((x) => x.n);
+    const piorJogo = doMes.reduce((a, b) => (b.score < a.score ? b : a));
+    html += `<div class="grid" style="margin-top:16px">
+      ${premio("👑 Melhor do mês", nome(melhor.puuid), `Nota ${fmt(melhor.score)} em ${melhor.n} jogos`)}
+      ${r.ok.length > 1 ? premio("💀 Lanterna do mês", nome(pior.puuid), `Nota ${fmt(pior.score)} em ${pior.n} jogos`, true) : ""}
+      ${premio("🌾 Rei do Farm", nome(farm.puuid), `${fmt(farm.cspm)} CS/min`)}
+      ${premio("🕶️ Ceguinho", nome(cego.puuid), `${fmt(cego.vpm, 2)} de visão/min`, true)}
+      ${premio("🔥 Inting Award", nome(inter.puuid), `${fmt(inter.mortes)} mortes por jogo`, true)}
+      ${premio("🎮 Viciado", nome(viciado.puuid), `${viciado.n} partidas`)}
+      ${premio("🤡 Hall da Vergonha", `${nome(piorJogo.puuid)} de ${esc(piorJogo.champion)}`, `${piorJogo.kills}/${piorJogo.deaths}/${piorJogo.assists} · nota ${fmt(piorJogo.score)}`, true)}
+    </div>`;
+  } else {
+    html += `<div class="aviso">Ninguém atingiu ${CONFIG.MIN_JOGOS} partidas neste mês ainda. Veja a tabela abaixo.</div>`;
+  }
+  html += `<h3>Classificação</h3>${tabelaRanking(r)}`;
+  $("mensal").innerHTML = html;
+  $("selMes").onchange = renderMensal;
+}
+
+function renderJogador() {
+  const ids = [...new Set(D.jogos.map((g) => g.puuid))];
+  if (!ids.length) { $("jogador").innerHTML = "<h2>Jogadores</h2><p class='mut'>Sem partidas ainda.</p>"; return; }
+  const atual = $("selJog") && ids.includes($("selJog").value) ? $("selJog").value : ids[0];
+  const gs = D.jogos.filter((g) => g.puuid === atual).sort((a, b) => b.data - a.data);
+  const t = resumo(gs);
+
+  const porCamp = {};
+  gs.forEach((g) => (porCamp[g.champion] ||= []).push(g));
+  const camps = Object.entries(porCamp).map(([c, l]) => ({ c, ...resumo(l) })).sort((a, b) => b.n - a.n);
+  const elegiveis = camps.filter((x) => x.n >= 2).sort((a, b) => b.score - a.score);
+  const linhaCamp = (x) => `<tr><td>${icone(x.c)}</td><td class="num">${x.n}</td><td class="num ${x.wr >= 50 ? "win" : "loss"}">${fmt(x.wr, 0)}%</td><td class="num">${fmt(x.kda, 2)}</td><td class="num">${fmt(x.score)}</td></tr>`;
+  const cab = `<tr><th>Campeão</th><th class="num">Jogos</th><th class="num">Vitórias</th><th class="num">KDA</th><th class="num">Nota</th></tr>`;
+
+  const roles = {};
+  gs.forEach((g) => { const r = ROLES[g.position] || "?"; roles[r] = (roles[r] || 0) + 1; });
+  const rolesTxt = Object.entries(roles).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} (${n})`).join(" · ");
+
+  $("jogador").innerHTML = `<h2>Jogadores</h2>
+    <select id="selJog">${ids.map((id) => `<option value="${id}" ${id === atual ? "selected" : ""}>${nome(id)}</option>`).join("")}</select>
+    <div class="grid" style="margin-top:16px">
+      ${premio("Nota média", fmt(t.score), `${t.n} partidas`)}
+      ${premio("Vitórias", fmt(t.wr, 0) + "%", `${t.wins}V ${t.n - t.wins}D`)}
+      ${premio("KDA", fmt(t.kda, 2), `${t.K}/${t.D}/${t.A} no total`)}
+      ${premio("CS/min · Visão/min", `${fmt(t.cspm)} · ${fmt(t.vpm, 2)}`, rolesTxt)}
+    </div>
+    ${elegiveis.length >= 2 ? `<h3>🏆 Melhores campeões</h3><div class="card scroll"><table>${cab}${elegiveis.slice(0, 3).map(linhaCamp).join("")}</table></div>
+    <h3>💩 Piores campeões</h3><div class="card scroll"><table>${cab}${elegiveis.slice(-3).reverse().map(linhaCamp).join("")}</table></div>` : `<p class="mut">Melhores e piores campeões aparecem após 2+ partidas com o mesmo campeão.</p>`}
+    <h3>Todos os campeões</h3><div class="card scroll"><table>${cab}${camps.map(linhaCamp).join("")}</table></div>
+    <h3>Últimas partidas</h3><div class="card scroll"><table>
+      <tr><th>Data</th><th>Campeão</th><th>Função</th><th class="num">K/D/A</th><th class="num">Nota</th><th></th></tr>
+      ${gs.slice(0, 15).map((g) => `<tr><td>${g.data.toLocaleDateString("pt-BR")}</td><td>${icone(g.champion)}</td><td>${ROLES[g.position] || "?"}</td>
+      <td class="num">${g.kills}/${g.deaths}/${g.assists}</td><td class="num">${fmt(g.score)}</td><td class="${g.win ? "win" : "loss"}">${g.win ? "Vitória" : "Derrota"}</td></tr>`).join("")}
+    </table></div>`;
+  $("selJog").onchange = renderJogador;
+}
+
+(async () => {
+  try {
+    D = await carregarDados();
+    if (!D.jogos.length) {
+      $("status").textContent = "Ainda não há partidas. Cadastre os jogadores no admin e rode a coleta.";
+    } else {
+      $("status").style.display = "none";
+    }
+    renderGeral(); renderMensal(); renderJogador();
+  } catch (e) {
+    $("status").className = "aviso erro";
+    $("status").textContent = "Erro ao carregar dados: " + (e.message || e);
+  }
+})();
+</script>
+</body>
+</html>
